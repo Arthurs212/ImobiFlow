@@ -1,0 +1,209 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+ 
+}
+
+
+// ==============================
+// ENUMS
+// ==============================
+
+enum FinalidadeImovel {
+  ALUGUEL
+  VENDA
+  AMBOS
+}
+
+enum StatusImovel {
+  DISPONIVEL
+  RESERVADO
+  ALUGADO
+  VENDIDO
+}
+
+enum TipoContrato {
+  ALUGUEL
+  VENDA
+}
+
+enum StatusContrato {
+  ATIVO
+  FINALIZADO
+  CANCELADO
+}
+
+enum StatusParcela {
+  PENDENTE
+  PAGO
+  ATRASADO
+}
+
+
+// ==============================
+// ENTIDADES
+// ==============================
+
+model Imobiliaria {
+  id       Int    @id @default(autoincrement())
+  nome     String
+  cnpj     String @unique
+  email    String @unique
+  senha    String
+  telefone String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  proprietarios Proprietario[]
+  clientes      Cliente[]
+  imoveis       Imovel[]
+  contratos     Contrato[]
+
+  @@map("imobiliarias")
+}
+
+model Proprietario {
+  id            Int @id @default(autoincrement())
+  imobiliariaId Int
+
+  nome     String
+  cpfCnpj  String
+  telefone String?
+  email    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+
+  imoveis Imovel[]
+
+  @@index([imobiliariaId])
+  @@map("proprietarios")
+}
+
+model Cliente {
+  id            Int @id @default(autoincrement())
+  imobiliariaId Int
+
+  nome     String
+  cpf      String
+  telefone String?
+  email    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+
+  contratos Contrato[]
+
+  @@index([imobiliariaId])
+  @@map("clientes")
+}
+
+model Imovel {
+  id            Int @id @default(autoincrement())
+  imobiliariaId Int
+  proprietarioId Int
+
+  titulo     String
+  descricao  String @db.Text
+  tipo       String
+  finalidade FinalidadeImovel
+
+  valorVenda   Decimal? @db.Decimal(12, 2)
+  valorAluguel Decimal? @db.Decimal(12, 2)
+
+  endereco String @db.Text
+  status   StatusImovel @default(DISPONIVEL)
+
+  fotos      Json?
+  documentos Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+
+  proprietario Proprietario @relation(fields: [proprietarioId], references: [id])
+
+  contratos Contrato[]
+
+  @@index([imobiliariaId])
+  @@index([proprietarioId])
+  @@index([status])
+  @@map("imoveis")
+}
+
+model Contrato {
+  id            Int @id @default(autoincrement())
+  imobiliariaId Int
+  clienteId     Int
+  imovelId      Int
+
+  tipo       TipoContrato
+  dataInicio DateTime
+  dataFim    DateTime?
+
+  valorTotal        Decimal @db.Decimal(12, 2)
+  quantidadeParcelas Int
+  diaVencimento     Int
+
+  pdfContrato String?
+  status      StatusContrato @default(ATIVO)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  imovel Imovel @relation(fields: [imovelId], references: [id])
+
+  parcelas Parcela[]
+
+  @@index([imobiliariaId])
+  @@index([clienteId])
+  @@index([imovelId])
+  @@index([status])
+  @@map("contratos")
+}
+
+model Parcela {
+  id         Int @id @default(autoincrement())
+  contratoId Int
+
+  numero        Int
+  valor         Decimal @db.Decimal(12, 2)
+  vencimento    DateTime
+  dataPagamento DateTime?
+
+  status StatusParcela @default(PENDENTE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  contrato Contrato @relation(fields: [contratoId], references: [id])
+
+  @@index([contratoId])
+  @@index([status])
+  @@map("parcelas")
+}
