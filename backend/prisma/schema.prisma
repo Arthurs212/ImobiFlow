@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client-js"
   output   = "../generated/prisma"
@@ -10,13 +5,7 @@ generator client {
 
 datasource db {
   provider = "mysql"
- 
 }
-
-
-// ==============================
-// ENUMS
-// ==============================
 
 enum FinalidadeImovel {
   ALUGUEL
@@ -48,136 +37,190 @@ enum StatusParcela {
   ATRASADO
 }
 
+enum StatusPagamento {
+  CONFIRMADO
+  ESTORNADO
+}
 
-// ==============================
-// ENTIDADES
-// ==============================
+enum FormaPagamento {
+  PIX
+  BOLETO
+  TRANSFERENCIA
+  DINHEIRO
+  CARTAO
+  OUTRO
+}
 
 model Imobiliaria {
-  id       Int    @id @default(autoincrement())
-  nome     String
-  cnpj     String @unique
-  email    String @unique
-  senha    String
-  telefone String?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  deletedAt DateTime?
-
+  id            Int            @id @default(autoincrement())
+  nome          String
+  slug          String?        @unique
+  cnpj          String         @unique
+  email         String         @unique
+  senha         String
+  telefone      String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  deletedAt     DateTime?
   proprietarios Proprietario[]
   clientes      Cliente[]
   imoveis       Imovel[]
   contratos     Contrato[]
+  clienteContas ClienteConta[]
 
   @@map("imobiliarias")
 }
 
 model Proprietario {
-  id            Int @id @default(autoincrement())
+  id            Int         @id @default(autoincrement())
   imobiliariaId Int
-
-  nome     String
-  cpfCnpj  String
-  telefone String?
-  email    String?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  deletedAt DateTime?
-
-  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
-
-  imoveis Imovel[]
+  nome          String
+  cpfCnpj       String
+  telefone      String?
+  email         String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  deletedAt     DateTime?
+  imobiliaria   Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+  imoveis       Imovel[]
 
   @@index([imobiliariaId])
   @@map("proprietarios")
 }
 
 model Cliente {
-  id            Int @id @default(autoincrement())
+  id            Int            @id @default(autoincrement())
   imobiliariaId Int
-
-  nome     String
-  cpf      String
-  telefone String?
-  email    String?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  deletedAt DateTime?
-
-  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
-
-  contratos Contrato[]
+  nome          String
+  cpf           String
+  telefone      String?
+  email         String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  deletedAt     DateTime?
+  imobiliaria   Imobiliaria    @relation(fields: [imobiliariaId], references: [id])
+  contratos     Contrato[]
+  contas        ClienteConta[]
 
   @@index([imobiliariaId])
   @@map("clientes")
 }
 
+model ClienteConta {
+  id                Int         @id @default(autoincrement())
+  imobiliariaId     Int
+  clienteId         Int
+  email             String
+  senha             String
+  emailVerificadoEm DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  cliente           Cliente     @relation(fields: [clienteId], references: [id])
+  imobiliaria       Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+
+  @@unique([imobiliariaId, clienteId])
+  @@unique([imobiliariaId, email])
+  @@index([clienteId])
+  @@map("cliente_contas")
+}
+
+model Cidade {
+  id      Int      @id @default(autoincrement())
+  nome    String
+  estado  String   @db.VarChar(2)
+  bairros Bairro[]
+  imoveis Imovel[]
+
+  @@unique([nome, estado])
+  @@map("cidades")
+}
+
+model Bairro {
+  id       Int      @id @default(autoincrement())
+  cidadeId Int
+  nome     String
+  cidade   Cidade   @relation(fields: [cidadeId], references: [id])
+  imoveis  Imovel[]
+
+  @@unique([cidadeId, nome])
+  @@index([cidadeId])
+  @@map("bairros")
+}
+
 model Imovel {
-  id            Int @id @default(autoincrement())
-  imobiliariaId Int
-  proprietarioId Int
-
-  titulo     String
-  descricao  String @db.Text
-  tipo       String
-  finalidade FinalidadeImovel
-
-  valorVenda   Decimal? @db.Decimal(12, 2)
-  valorAluguel Decimal? @db.Decimal(12, 2)
-
-  endereco String @db.Text
-  status   StatusImovel @default(DISPONIVEL)
-
-  fotos      Json?
-  documentos Json?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  deletedAt DateTime?
-
-  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
-
-  proprietario Proprietario @relation(fields: [proprietarioId], references: [id])
-
-  contratos Contrato[]
+  id                    Int              @id @default(autoincrement())
+  imobiliariaId         Int
+  proprietarioId        Int
+  cidadeId              Int?
+  bairroId              Int?
+  titulo                String
+  descricao             String           @db.Text
+  tipo                  String
+  finalidade            FinalidadeImovel
+  valorVenda            Decimal?         @db.Decimal(12, 2)
+  valorAluguel          Decimal?         @db.Decimal(12, 2)
+  quartos               Int?
+  suites                Int?
+  banheiros             Int?
+  vagasGaragem          Int?
+  areaConstruida        Decimal?         @db.Decimal(10, 2)
+  areaTerreno           Decimal?         @db.Decimal(10, 2)
+  mobiliado             Boolean          @default(false)
+  piscina               Boolean          @default(false)
+  varanda               Boolean          @default(false)
+  elevador              Boolean          @default(false)
+  permiteAnimais        Boolean          @default(false)
+  endereco              String           @db.Text
+  numero                String?
+  complemento           String?
+  cep                   String?
+  cidadeNome            String?
+  bairroNome            String?
+  estado                String?          @db.VarChar(2)
+  publicarPortalProprio Boolean          @default(false)
+  publicarPortalGeral   Boolean          @default(false)
+  status                StatusImovel     @default(DISPONIVEL)
+  fotos                 Json?
+  documentos            Json?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  deletedAt             DateTime?
+  imobiliaria           Imobiliaria      @relation(fields: [imobiliariaId], references: [id])
+  proprietario          Proprietario     @relation(fields: [proprietarioId], references: [id])
+  cidade                Cidade?          @relation(fields: [cidadeId], references: [id], onDelete: Restrict)
+  bairro                Bairro?          @relation(fields: [bairroId], references: [id], onDelete: Restrict)
+  contratos             Contrato[]
 
   @@index([imobiliariaId])
   @@index([proprietarioId])
   @@index([status])
+  @@index([cidadeId, bairroId])
+  @@index([bairroId])
+  @@index([publicarPortalProprio, status, deletedAt])
+  @@index([publicarPortalGeral, status, deletedAt])
   @@map("imoveis")
 }
 
 model Contrato {
-  id            Int @id @default(autoincrement())
-  imobiliariaId Int
-  clienteId     Int
-  imovelId      Int
-
-  tipo       TipoContrato
-  dataInicio DateTime
-  dataFim    DateTime?
-
-  valorTotal        Decimal @db.Decimal(12, 2)
+  id                 Int            @id @default(autoincrement())
+  imobiliariaId      Int
+  clienteId          Int
+  imovelId           Int
+  tipo               TipoContrato
+  dataInicio         DateTime
+  dataFim            DateTime?
+  valorTotal         Decimal        @db.Decimal(12, 2)
   quantidadeParcelas Int
-  diaVencimento     Int
-
-  pdfContrato String?
-  status      StatusContrato @default(ATIVO)
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  deletedAt DateTime?
-
-  imobiliaria Imobiliaria @relation(fields: [imobiliariaId], references: [id])
-
-  cliente Cliente @relation(fields: [clienteId], references: [id])
-
-  imovel Imovel @relation(fields: [imovelId], references: [id])
-
-  parcelas Parcela[]
+  diaVencimento      Int
+  pdfContrato        String?
+  status             StatusContrato @default(ATIVO)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  deletedAt          DateTime?
+  imobiliaria        Imobiliaria    @relation(fields: [imobiliariaId], references: [id])
+  cliente            Cliente        @relation(fields: [clienteId], references: [id])
+  imovel             Imovel         @relation(fields: [imovelId], references: [id])
+  parcelas           Parcela[]
 
   @@index([imobiliariaId])
   @@index([clienteId])
@@ -187,23 +230,39 @@ model Contrato {
 }
 
 model Parcela {
-  id         Int @id @default(autoincrement())
-  contratoId Int
-
+  id            Int           @id @default(autoincrement())
+  contratoId    Int
   numero        Int
-  valor         Decimal @db.Decimal(12, 2)
+  valor         Decimal       @db.Decimal(12, 2)
   vencimento    DateTime
   dataPagamento DateTime?
+  status        StatusParcela @default(PENDENTE)
+  observacoes   String?       @db.Text
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+  contrato      Contrato      @relation(fields: [contratoId], references: [id])
+  pagamentos    Pagamento[]
 
-  status StatusParcela @default(PENDENTE)
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  deletedAt DateTime?
-
-  contrato Contrato @relation(fields: [contratoId], references: [id])
-
+  @@unique([contratoId, numero])
   @@index([contratoId])
   @@index([status])
   @@map("parcelas")
+}
+
+model Pagamento {
+  id            Int             @id @default(autoincrement())
+  parcelaId     Int
+  valor         Decimal         @db.Decimal(12, 2)
+  dataPagamento DateTime
+  forma         FormaPagamento
+  status        StatusPagamento @default(CONFIRMADO)
+  comprovante   String?
+  observacoes   String?         @db.Text
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  parcela       Parcela         @relation(fields: [parcelaId], references: [id])
+
+  @@index([parcelaId, status])
+  @@map("pagamentos")
 }

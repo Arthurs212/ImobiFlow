@@ -1,13 +1,7 @@
 import { Router } from "express";
 import { criar, listar, buscarPorId, atualizar, excluir } from "./cliente.controller.js";
-import { autenticar } from "../../middlewares/auth.middleware.js";
-
+import { autenticar, tenantAtivo } from "../../middlewares/auth.middleware.js";
 const router = Router();
-
-router.post("/", autenticar, criar);
-router.get("/", autenticar, listar);
-router.get("/:id", autenticar, buscarPorId);
-router.put("/:id", autenticar, atualizar);
-router.delete("/:id", autenticar, excluir);
-
+router.use(autenticar, tenantAtivo);
+router.post("/", criar); router.get("/", listar); router.get("/:id", buscarPorId); router.put("/:id", atualizar); router.patch("/:id", atualizar); router.delete("/:id", excluir);
 export default router;

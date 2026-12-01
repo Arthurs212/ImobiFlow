@@ -1,24 +1,11 @@
-import { criarImobiliaria } from "./imobiliaria.service.js";
+import { criarImobiliaria, atualizarSlug } from "./imobiliaria.service.js";
+import { asyncHandler } from "../../utils/errors.js";
 
-export async function cadastrar(req, res) {
-  try {
-    const imobiliaria = await criarImobiliaria(req.body);
+export const cadastrar = asyncHandler(async (req, res) => {
+  const item = await criarImobiliaria(req.body);
+  res.status(201).json({ mensagem: "Imobiliária cadastrada com sucesso.", imobiliaria: { id: item.id, nome: item.nome, cnpj: item.cnpj, email: item.email, telefone: item.telefone, slug: item.slug } });
+});
 
-    res.status(201).json({
-      mensagem: "Imobiliária cadastrada com sucesso!",
-      imobiliaria: {
-        id: imobiliaria.id,
-        nome: imobiliaria.nome,
-        cnpj: imobiliaria.cnpj,
-        email: imobiliaria.email,
-        telefone: imobiliaria.telefone
-      }
-    });
-  } catch (error) {
-    console.error(error);
-
-    res.status(400).json({
-      mensagem: error.message
-    });
-  }
-}
+export const atualizarIdentificador = asyncHandler(async (req, res) => {
+  res.json({ imobiliaria: await atualizarSlug(req.imobiliaria.id, req.body?.slug) });
+});

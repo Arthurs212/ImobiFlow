@@ -1,23 +1,6 @@
 import { loginImobiliaria } from "./auth.service.js";
+import { asyncHandler } from "../../utils/errors.js";
 
-export async function login(req, res) {
-  try {
-    const { email, senha } = req.body;
-
-    if (!email || !senha) {
-      return res.status(400).json({
-        mensagem: "E-mail e senha são obrigatórios."
-      });
-    }
-
-    const resultado = await loginImobiliaria(email, senha);
-
-    res.status(200).json(resultado);
-  } catch (error) {
-    console.error(error);
-
-    res.status(401).json({
-      mensagem: error.message
-    });
-  }
-}
+export const login = asyncHandler(async (req, res) => {
+  res.status(200).json(await loginImobiliaria(req.body?.email, req.body?.senha));
+});

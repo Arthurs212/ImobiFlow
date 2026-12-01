@@ -1,0 +1,10 @@
+import { Router } from "express";
+import { listarGeral, opcoesGerais, detalheGeral, listarImobiliaria, opcoesImobiliaria, detalheImobiliaria } from "./portal.controller.js";
+const router = Router();
+router.get("/geral/filtros", opcoesGerais);
+router.get("/geral/imoveis", listarGeral);
+router.get("/geral/imoveis/:id", detalheGeral);
+router.get("/imobiliaria/:slug/filtros", opcoesImobiliaria);
+router.get("/imobiliaria/:slug/imoveis", listarImobiliaria);
+router.get("/imobiliaria/:slug/imoveis/:id", detalheImobiliaria);
+export default router;

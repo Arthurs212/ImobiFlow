@@ -1,114 +1,36 @@
 import prisma from "../../config/prisma.js";
+import { assertId, conflict, invalid, notFound, pagination, requiredString } from "../../utils/errors.js";
 
-export async function criarCliente(dados, imobiliariaId) {
-  const {
-    nome,
-    cpf,
-    telefone,
-    email
-  } = dados;
-
-  const clienteExistente = await prisma.cliente.findFirst({
-    where: {
-      imobiliariaId,
-      cpf,
-      deletedAt: null
-    }
-  });
-
-  if (clienteExistente) {
-    throw new Error("Cliente já cadastrado.");
-  }
-
-  const cliente = await prisma.cliente.create({
-    data: {
-      imobiliariaId,
-      nome,
-      cpf,
-      telefone,
-      email
-    }
-  });
-
-  return cliente;
+function normalize(input, partial = false) {
+  const data = {};
+  for (const key of ["nome", "cpf", "telefone", "email"]) if (input[key] !== undefined) data[key] = input[key] === null ? null : String(input[key]).trim();
+  for (const key of ["nome", "cpf"]) if (!partial || data[key] !== undefined) data[key] = requiredString(data[key], key);
+  if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) throw invalid("E-mail inválido.");
+  data.email = data.email?.toLowerCase() ?? data.email;
+  return data;
 }
-
-export async function listarClientes(imobiliariaId) {
-  const clientes = await prisma.cliente.findMany({
-    where: {
-      imobiliariaId,
-      deletedAt: null
-    },
-    orderBy: {
-      createdAt: "desc"
-    }
-  });
-
-  return clientes;
+export async function criarCliente(input, imobiliariaId) {
+  const data = normalize(input);
+  if (await prisma.cliente.findFirst({ where: { imobiliariaId, cpf: data.cpf, deletedAt: null }, select: { id: true } })) throw conflict("Cliente já cadastrado.");
+  return prisma.cliente.create({ data: { ...data, imobiliariaId } });
+}
+export async function listarClientes(imobiliariaId, query = {}) {
+  const { page, limit, skip } = pagination(query); const where = { imobiliariaId, deletedAt: null };
+  if (query.q) where.nome = { contains: String(query.q).slice(0, 100) };
+  const [clientes, total] = await prisma.$transaction([prisma.cliente.findMany({ where, skip, take: limit, orderBy: { createdAt: "desc" } }), prisma.cliente.count({ where })]);
+  return { clientes, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 export async function buscarClientePorId(id, imobiliariaId) {
-  const cliente = await prisma.cliente.findFirst({
-    where: {
-      id: Number(id),
-      imobiliariaId,
-      deletedAt: null
-    }
-  });
-
-  if (!cliente) {
-    throw new Error("Cliente não encontrado.");
-  }
-
-  return cliente;
+  const cliente = await prisma.cliente.findFirst({ where: { id: assertId(id), imobiliariaId, deletedAt: null } });
+  if (!cliente) throw notFound("Cliente não encontrado."); return cliente;
 }
-
-export async function atualizarCliente(id, dados, imobiliariaId) {
-  const cliente = await prisma.cliente.findFirst({
-    where: {
-      id: Number(id),
-      imobiliariaId,
-      deletedAt: null
-    }
-  });
-
-  if (!cliente) {
-    throw new Error("Cliente não encontrado.");
-  }
-
-  const clienteAtualizado = await prisma.cliente.update({
-    where: {
-      id: Number(id)
-    },
-    data: {
-      nome: dados.nome,
-      cpf: dados.cpf,
-      telefone: dados.telefone,
-      email: dados.email
-    }
-  });
-
-  return clienteAtualizado;
+export async function atualizarCliente(id, input, imobiliariaId) {
+  const clientId = assertId(id); const data = normalize(input, true); await buscarClientePorId(clientId, imobiliariaId);
+  if (data.cpf && await prisma.cliente.findFirst({ where: { imobiliariaId, cpf: data.cpf, id: { not: clientId }, deletedAt: null }, select: { id: true } })) throw conflict("CPF já cadastrado.");
+  return prisma.cliente.update({ where: { id: clientId }, data });
 }
-
 export async function excluirCliente(id, imobiliariaId) {
-  const cliente = await prisma.cliente.findFirst({
-    where: {
-      id: Number(id),
-      imobiliariaId,
-      deletedAt: null
-    }
-  });
-
-  if (!cliente) {
-    throw new Error("Cliente não encontrado.");
-  }
-
-  await prisma.cliente.update({
-    where: {
-      id: Number(id)
-    },
-    data: {
-      deletedAt: new Date()
-    }
-  });
+  const clientId = assertId(id); await buscarClientePorId(clientId, imobiliariaId);
+  if (await prisma.contrato.count({ where: { clienteId: clientId, deletedAt: null } })) throw conflict("Não é possível excluir cliente com contratos ativos.");
+  await prisma.cliente.update({ where: { id: clientId }, data: { deletedAt: new Date() } });
 }
