@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import prisma from "../../config/prisma.js";
 import { conflict, invalid, notFound, requiredString } from "../../utils/errors.js";
 import { compararSenha } from "../../utils/password.js";
+import { marcarParcelasAtrasadas } from "../../utils/parcelas.js";
 
 export async function ativarConta(clienteIdValue, senha, imobiliariaId) {
   const clienteId = Number(clienteIdValue);
@@ -32,5 +33,6 @@ export async function loginCliente(slugInput, emailInput, senha) {
 export async function listarContratosCliente(auth) {
   const conta = await prisma.clienteConta.findFirst({ where: { id: auth.contaId, clienteId: auth.clienteId, imobiliariaId: auth.imobiliariaId, cliente: { deletedAt: null } }, select: { id: true } });
   if (!conta) throw Object.assign(new Error("Acesso não autorizado."), { status: 401 });
+  await marcarParcelasAtrasadas({ clienteId: auth.clienteId, imobiliariaId: auth.imobiliariaId });
   return prisma.contrato.findMany({ where: { clienteId: auth.clienteId, imobiliariaId: auth.imobiliariaId, deletedAt: null }, select: { id: true, tipo: true, dataInicio: true, dataFim: true, valorTotal: true, status: true, imovel: { select: { titulo: true, endereco: true, cidade: { select: { nome: true, estado: true } }, bairro: { select: { nome: true } } } }, parcelas: { where: { deletedAt: null }, orderBy: { numero: "asc" }, select: { id: true, numero: true, valor: true, vencimento: true, dataPagamento: true, status: true, pagamentos: { where: { status: "CONFIRMADO" }, select: { id: true, valor: true, dataPagamento: true, forma: true, status: true } } } } }, orderBy: { createdAt: "desc" } });
 }

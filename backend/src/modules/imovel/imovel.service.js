@@ -1,5 +1,7 @@
 import prisma from "../../config/prisma.js";
-import { assertId, invalid, moneyToCents, notFound, pagination, requiredString } from "../../utils/errors.js";
+import { assertId, conflict, invalid, moneyToCents, notFound, pagination, requiredString } from "../../utils/errors.js";
+
+const temContratoAtivo = async (imovelId, imobiliariaId) => Boolean(await prisma.contrato.count({ where: { imovelId, ...(imobiliariaId ? { imobiliariaId } : {}), status: "ATIVO", deletedAt: null } }));
 
 const fields = ["titulo", "descricao", "tipo", "finalidade", "valorVenda", "valorAluguel", "quartos", "suites", "banheiros", "vagasGaragem", "areaConstruida", "areaTerreno", "mobiliado", "piscina", "varanda", "elevador", "permiteAnimais", "endereco", "numero", "complemento", "cep", "cidadeNome", "bairroNome", "estado", "cidadeId", "bairroId", "fotos", "documentos", "status", "publicarPortalProprio", "publicarPortalGeral"];
 const countFields = ["quartos", "suites", "banheiros", "vagasGaragem"];
@@ -62,8 +64,14 @@ export async function criarImovel(input, imobiliariaId) {
 export async function listarImoveis(imobiliariaId, query = {}) {
   const { page, limit, skip } = pagination(query);
   const where = { imobiliariaId, deletedAt: null };
-  if (query.status) where.status = query.status;
-  if (query.finalidade) where.finalidade = query.finalidade;
+  if (query.status) {
+    if (!["DISPONIVEL", "RESERVADO", "ALUGADO", "VENDIDO"].includes(query.status)) throw invalid("Status inválido.");
+    where.status = query.status;
+  }
+  if (query.finalidade) {
+    if (!["ALUGUEL", "VENDA", "AMBOS"].includes(query.finalidade)) throw invalid("Finalidade inválida.");
+    where.finalidade = query.finalidade;
+  }
   const [imoveis, total] = await prisma.$transaction([
     prisma.imovel.findMany({ where, skip, take: limit, orderBy: { createdAt: "desc" }, include: { proprietario: { select: { id: true, nome: true } }, cidade: true, bairro: true } }),
     prisma.imovel.count({ where })
@@ -83,6 +91,8 @@ export async function atualizarImovel(value, input, imobiliariaId) {
   if (!existing) throw notFound("Imóvel não encontrado.");
   const data = validateData(input, true);
   validatePricing(data, existing);
+  // Enquanto houver contrato ativo, quem controla o status do imóvel é o contrato.
+  if (data.status !== undefined && data.status !== existing.status && await temContratoAtivo(id)) throw conflict("O status do imóvel é controlado pelo contrato ativo. Cancele ou finalize o contrato.");
   if (input.proprietarioId !== undefined) {
     const proprietarioId = assertId(input.proprietarioId, "Proprietário");
     if (!await prisma.proprietario.findFirst({ where: { id: proprietarioId, imobiliariaId, deletedAt: null }, select: { id: true } })) throw notFound("Proprietário não encontrado.");
@@ -94,6 +104,7 @@ export async function atualizarImovel(value, input, imobiliariaId) {
 
 export async function excluirImovel(value, imobiliariaId) {
   const id = assertId(value);
+  if (await temContratoAtivo(id, imobiliariaId)) throw conflict("Não é possível excluir imóvel com contrato ativo.");
   const result = await prisma.imovel.updateMany({ where: { id, imobiliariaId, deletedAt: null }, data: { deletedAt: new Date() } });
   if (!result.count) throw notFound("Imóvel não encontrado.");
 }

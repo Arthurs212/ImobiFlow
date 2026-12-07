@@ -42,3 +42,11 @@ export async function tenantAtivo(req, res, next) {
     next();
   } catch (error) { next(error); }
 }
+
+// Cidades e bairros são compartilhados por todas as imobiliárias: só o
+// administrador do sistema (e-mails em SISTEMA_ADMIN_EMAILS) pode editar ou excluir.
+export function somenteAdminSistema(req, res, next) {
+  const admins = (process.env.SISTEMA_ADMIN_EMAILS || "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+  if (!admins.includes(String(req.imobiliaria?.email || "").toLowerCase())) return res.status(403).json({ mensagem: "Somente o administrador do sistema pode alterar ou excluir este registro." });
+  next();
+}

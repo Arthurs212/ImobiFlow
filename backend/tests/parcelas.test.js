@@ -18,3 +18,10 @@ test("valida valores monetários em centavos sem aceitar frações de centavo", 
   assert.deepEqual(moneyToCents("125.09"), { cents: 12509, decimal: "125.09" });
   assert.throws(() => moneyToCents("1.001"), /duas casas decimais/);
 });
+
+test("parcela só fica atrasada depois do dia do vencimento no fuso de Brasília", async () => {
+  const { statusParcelaEmAberto } = await import("../src/utils/parcelas.js");
+  const vencimento = new Date("2026-03-10T00:00:00.000Z");
+  assert.equal(statusParcelaEmAberto(vencimento, new Date("2026-03-10T23:30:00-03:00")), "PENDENTE");
+  assert.equal(statusParcelaEmAberto(vencimento, new Date("2026-03-11T00:10:00-03:00")), "ATRASADO");
+});

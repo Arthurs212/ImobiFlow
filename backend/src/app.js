@@ -17,13 +17,18 @@ import clienteAuthRoutes from "./modules/cliente-auth/cliente-auth.routes.js";
 const app = express();
 const origins = (process.env.CORS_ORIGINS || "").split(",").map((value) => value.trim()).filter(Boolean);
 app.disable("x-powered-by");
+// Atrás de proxy (Nginx, Render...), TRUST_PROXY=1 faz req.ip usar o IP real do visitante (usado no rate limit).
+if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
 app.use(cors({ origin(origin, callback) {
   if (!origin || origins.includes("*") || origins.includes(origin) || (!origins.length && process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) return callback(null, true);
   return callback(null, false);
 }, methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization"] }));
 app.use(express.json({ limit: "1mb" }));
 app.use((req, res, next) => {
-  if (["POST", "PUT", "PATCH"].includes(req.method) && (req.body === null || typeof req.body !== "object" || Array.isArray(req.body))) return res.status(400).json({ mensagem: "O corpo deve ser um objeto JSON." });
+  if (["POST", "PUT", "PATCH"].includes(req.method)) {
+    if (req.body === undefined) req.body = {};
+    else if (req.body === null || typeof req.body !== "object" || Array.isArray(req.body)) return res.status(400).json({ mensagem: "O corpo deve ser um objeto JSON." });
+  }
   next();
 });
 

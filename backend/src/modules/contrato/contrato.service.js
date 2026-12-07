@@ -1,5 +1,15 @@
 import prisma from "../../config/prisma.js";
 import { assertId, conflict, invalid, moneyToCents, notFound, pagination } from "../../utils/errors.js";
+import { marcarParcelasAtrasadas } from "../../utils/parcelas.js";
+
+const STATUS_CONTRATO = ["ATIVO", "FINALIZADO", "CANCELADO"];
+// Status que o imóvel recebe enquanto o contrato estiver ativo.
+const STATUS_IMOVEL_POR_TIPO = { ALUGUEL: "ALUGADO", VENDA: "VENDIDO" };
+
+// Devolve o imóvel para DISPONIVEL (usado ao cancelar, finalizar aluguel ou excluir contrato ativo).
+async function liberarImovel(tx, imovelId) {
+  await tx.imovel.updateMany({ where: { id: imovelId, status: { in: ["ALUGADO", "VENDIDO"] } }, data: { status: "DISPONIVEL" } });
+}
 
 function dataFor(input, partial = false) {
   const keys = ["clienteId", "imovelId", "tipo", "dataInicio", "dataFim", "valorTotal", "quantidadeParcelas", "diaVencimento", "pdfContrato"];
@@ -42,19 +52,28 @@ export async function criarContrato(input, imobiliariaId) {
   if (imovel.finalidade !== "AMBOS" && imovel.finalidade !== data.tipo) throw invalid("O tipo do contrato não corresponde à finalidade do imóvel.");
   const parcelas = parcelasPara(data.valorTotal, data.quantidadeParcelas, data.dataInicio, data.diaVencimento);
   return prisma.$transaction(async (tx) => {
+    // Reserva o imóvel só se ele ainda estiver DISPONIVEL: se outro contrato chegou antes, count = 0.
+    const reserva = await tx.imovel.updateMany({ where: { id: data.imovelId, imobiliariaId, deletedAt: null, status: "DISPONIVEL" }, data: { status: STATUS_IMOVEL_POR_TIPO[data.tipo] } });
+    if (!reserva.count) throw conflict("O imóvel não está disponível para contrato.");
     const contrato = await tx.contrato.create({ data: { ...data, imobiliariaId } });
     await tx.parcela.createMany({ data: parcelas.map((p) => ({ ...p, contratoId: contrato.id })) });
-    return tx.contrato.findUnique({ where: { id: contrato.id }, include: { parcelas: true } });
+    await marcarParcelasAtrasadas({ id: contrato.id }, tx);
+    return tx.contrato.findUnique({ where: { id: contrato.id }, include: { parcelas: { orderBy: { numero: "asc" } } } });
   }, { isolationLevel: "Serializable" });
 }
 export async function listarContratos(imobiliariaId, query = {}) {
   const { page, limit, skip } = pagination(query); const where = { imobiliariaId, deletedAt: null };
-  if (query.status) where.status = query.status;
+  if (query.status) {
+    if (!STATUS_CONTRATO.includes(query.status)) throw invalid("Status de contrato inválido.");
+    where.status = query.status;
+  }
   const [contratos, total] = await prisma.$transaction([prisma.contrato.findMany({ where, skip, take: limit, orderBy: { createdAt: "desc" }, include: { cliente: { select: { id: true, nome: true } }, imovel: { select: { id: true, titulo: true } } } }), prisma.contrato.count({ where })]);
   return { contratos, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 export async function buscarContratoPorId(value, imobiliariaId) {
-  const contrato = await prisma.contrato.findFirst({ where: { id: assertId(value), imobiliariaId, deletedAt: null }, include: { cliente: true, imovel: true, parcelas: { where: { deletedAt: null }, include: { pagamentos: true }, orderBy: { numero: "asc" } } } });
+  const id = assertId(value);
+  await marcarParcelasAtrasadas({ id, imobiliariaId });
+  const contrato = await prisma.contrato.findFirst({ where: { id, imobiliariaId, deletedAt: null }, include: { cliente: true, imovel: true, parcelas: { where: { deletedAt: null }, include: { pagamentos: true }, orderBy: { numero: "asc" } } } });
   if (!contrato) throw notFound("Contrato não encontrado."); return contrato;
 }
 export async function atualizarContrato(value, input, imobiliariaId) {
@@ -62,16 +81,34 @@ export async function atualizarContrato(value, input, imobiliariaId) {
   if (!existing) throw notFound("Contrato não encontrado.");
   const data = dataFor(input, true);
   if (data.clienteId !== undefined && !await prisma.cliente.findFirst({ where: { id: data.clienteId, imobiliariaId, deletedAt: null }, select: { id: true } })) throw notFound("Cliente não encontrado.");
-  if (data.imovelId !== undefined || data.tipo !== undefined) {
-    const imovel = await prisma.imovel.findFirst({ where: { id: data.imovelId ?? existing.imovelId, imobiliariaId, deletedAt: null }, select: { id: true, finalidade: true } });
-    if (!imovel) throw notFound("Imóvel não encontrado.");
-    const tipo = data.tipo ?? existing.tipo;
-    if (imovel.finalidade !== "AMBOS" && imovel.finalidade !== tipo) throw invalid("O tipo do contrato não corresponde à finalidade do imóvel.");
-  }
+  // O imóvel e o tipo definem a reserva do imóvel: para trocá-los, cancele e crie outro contrato.
+  if ((data.imovelId !== undefined && data.imovelId !== existing.imovelId) || (data.tipo !== undefined && data.tipo !== existing.tipo)) throw conflict("Para trocar o imóvel ou o tipo, cancele este contrato e crie um novo.");
   if (["valorTotal", "quantidadeParcelas", "diaVencimento", "dataInicio"].some((key) => data[key] !== undefined) && await prisma.parcela.count({ where: { contratoId: id, deletedAt: null } })) throw conflict("O contrato já possui parcelas; alterações financeiras exigem um fluxo próprio.");
   return prisma.contrato.update({ where: { id }, data });
 }
 export async function excluirContrato(value, imobiliariaId) {
-  const id = assertId(value); const result = await prisma.contrato.updateMany({ where: { id, imobiliariaId, deletedAt: null }, data: { deletedAt: new Date() } });
-  if (!result.count) throw notFound("Contrato não encontrado.");
+  const id = assertId(value);
+  await prisma.$transaction(async (tx) => {
+    const contrato = await tx.contrato.findFirst({ where: { id, imobiliariaId, deletedAt: null }, select: { status: true, imovelId: true } });
+    if (!contrato) throw notFound("Contrato não encontrado.");
+    const result = await tx.contrato.updateMany({ where: { id, deletedAt: null }, data: { deletedAt: new Date() } });
+    if (!result.count) throw notFound("Contrato não encontrado.");
+    if (contrato.status === "ATIVO") await liberarImovel(tx, contrato.imovelId);
+  });
 }
+
+// Encerra um contrato ATIVO. Cancelar sempre libera o imóvel;
+// finalizar libera só no aluguel (na venda o imóvel continua VENDIDO).
+async function encerrarContrato(value, imobiliariaId, novoStatus) {
+  const id = assertId(value);
+  return prisma.$transaction(async (tx) => {
+    const contrato = await tx.contrato.findFirst({ where: { id, imobiliariaId, deletedAt: null }, select: { status: true, tipo: true, imovelId: true } });
+    if (!contrato) throw notFound("Contrato não encontrado.");
+    const result = await tx.contrato.updateMany({ where: { id, status: "ATIVO" }, data: { status: novoStatus } });
+    if (!result.count) throw conflict("Somente contratos ativos podem ser encerrados.");
+    if (novoStatus === "CANCELADO" || contrato.tipo === "ALUGUEL") await liberarImovel(tx, contrato.imovelId);
+    return tx.contrato.findUnique({ where: { id } });
+  });
+}
+export const cancelarContrato = (value, imobiliariaId) => encerrarContrato(value, imobiliariaId, "CANCELADO");
+export const finalizarContrato = (value, imobiliariaId) => encerrarContrato(value, imobiliariaId, "FINALIZADO");

@@ -1,5 +1,6 @@
 import prisma from "../../config/prisma.js";
 import { assertId, conflict, invalid, moneyToCents, notFound, pagination } from "../../utils/errors.js";
+import { statusParcelaEmAberto } from "../../utils/parcelas.js";
 
 const formas = ["PIX", "BOLETO", "TRANSFERENCIA", "DINHEIRO", "CARTAO", "OUTRO"];
 export async function registrarPagamento(input, imobiliariaId) {
@@ -8,8 +9,9 @@ export async function registrarPagamento(input, imobiliariaId) {
   if (!formas.includes(input.forma)) throw invalid("Forma de pagamento inválida.");
   const dataPagamento = input.dataPagamento ? new Date(input.dataPagamento) : new Date();
   if (Number.isNaN(dataPagamento.getTime())) throw invalid("Data do pagamento inválida.");
-  const parcela = await prisma.parcela.findFirst({ where: { id: parcelaId, deletedAt: null, contrato: { imobiliariaId, deletedAt: null } } });
+  const parcela = await prisma.parcela.findFirst({ where: { id: parcelaId, deletedAt: null, contrato: { imobiliariaId, deletedAt: null } }, include: { contrato: { select: { status: true } } } });
   if (!parcela) throw notFound("Parcela não encontrada.");
+  if (parcela.contrato.status !== "ATIVO") throw conflict("Não é possível registrar pagamento em contrato encerrado.");
   return prisma.$transaction(async (tx) => {
     const pagos = await tx.pagamento.aggregate({ where: { parcelaId, status: "CONFIRMADO" }, _sum: { valor: true } });
     const totalAtual = Math.round(Number(pagos._sum.valor || 0) * 100);
@@ -48,11 +50,12 @@ export async function estornarPagamento(value, imobiliariaId) {
   const id = assertId(value);
   const pagamento = await prisma.pagamento.findFirst({ where: { id, parcela: { contrato: { imobiliariaId, deletedAt: null } } }, include: { parcela: true } });
   if (!pagamento) throw notFound("Pagamento não encontrado.");
-  if (pagamento.status === "ESTORNADO") throw conflict("Pagamento já estornado.");
   return prisma.$transaction(async (tx) => {
-    const result = await tx.pagamento.update({ where: { id }, data: { status: "ESTORNADO" } });
+    // Só estorna se ainda estiver CONFIRMADO: dois cliques simultâneos não estornam duas vezes.
+    const changed = await tx.pagamento.updateMany({ where: { id, status: "CONFIRMADO" }, data: { status: "ESTORNADO" } });
+    if (!changed.count) throw conflict("Pagamento já estornado.");
     const confirmed = await tx.pagamento.aggregate({ where: { parcelaId: pagamento.parcelaId, status: "CONFIRMADO" }, _sum: { valor: true } });
-    if (Number(confirmed._sum.valor || 0) < Number(pagamento.parcela.valor)) await tx.parcela.update({ where: { id: pagamento.parcelaId }, data: { status: pagamento.parcela.vencimento < new Date() ? "ATRASADO" : "PENDENTE", dataPagamento: null } });
-    return result;
-  });
+    if (Math.round(Number(confirmed._sum.valor || 0) * 100) < Math.round(Number(pagamento.parcela.valor) * 100)) await tx.parcela.update({ where: { id: pagamento.parcelaId }, data: { status: statusParcelaEmAberto(pagamento.parcela.vencimento), dataPagamento: null } });
+    return tx.pagamento.findUnique({ where: { id } });
+  }, { isolationLevel: "Serializable" });
 }

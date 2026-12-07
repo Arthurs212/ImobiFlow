@@ -7,6 +7,7 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test": "node --test",
+    "test:integration": "node tests/integration-runner.js",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
@@ -26,6 +27,7 @@
     "prisma": "^7.9.1"
   },
   "devDependencies": {
+    "mariadb": "3.4.5",
     "nodemon": "^3.1.14"
   }
 }

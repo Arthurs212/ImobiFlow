@@ -8,6 +8,8 @@ API REST em JavaScript ES Modules para gestão multi-tenant de imobiliárias, im
 - MySQL 8+ ou MariaDB compatível
 - Express 5, Prisma ORM 7, adapter MariaDB, JWT e bcrypt
 
+O banco é MySQL (`provider = "mysql"`). No Prisma 7, `@prisma/adapter-mariadb` é o adapter de driver usado para conectar tanto a servidores MySQL quanto MariaDB; o nome do pacote não muda o tipo de servidor. A validação foi feita contra MySQL.
+
 ## Instalação e configuração
 
 1. Entre na pasta `backend` e instale dependências: `npm install`.
@@ -17,7 +19,7 @@ API REST em JavaScript ES Modules para gestão multi-tenant de imobiliárias, im
 5. Em ambiente compartilhado/produção, aplique migrations existentes com `npm run prisma:migrate` (`prisma migrate deploy`).
 6. Inicie com `npm run dev` ou `npm start`.
 
-O runtime usa `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` e `DATABASE_NAME`. O CLI do Prisma usa `DATABASE_URL`. Ambos devem apontar para a mesma base. `CORS_ORIGINS` recebe origens separadas por vírgula; em produção, informe explicitamente as origens permitidas. O `.env` não deve ser versionado.
+O runtime usa `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` e `DATABASE_NAME`. O CLI do Prisma usa `DATABASE_URL`. Ambos devem apontar para a mesma base. `SISTEMA_ADMIN_EMAILS` lista os e-mails de imobiliárias que administram cidades e bairros. `TRUST_PROXY=1` deve ser usado atrás de proxy reverso para o rate limit enxergar o IP real. `CORS_ORIGINS` recebe origens separadas por vírgula; em produção, informe explicitamente as origens permitidas. O `.env` não deve ser versionado.
 
 ## Estrutura
 
@@ -53,10 +55,11 @@ Imóveis, proprietários, clientes e contratos usam exclusão lógica. Imóveis 
 - `/imobiliarias/slug`: `PATCH` define o slug público da conta autenticada.
 - `/imoveis`: `GET`, `POST`; `/:id`: `GET`, `PUT`/`PATCH`, `DELETE` (soft delete).
 - `/proprietarios`, `/clientes`, `/contratos`: CRUD; listagens aceitam `page`, `limit` e busca/filtros disponíveis no recurso.
-- `/cidades` e `/bairros`: CRUD de referências globais; exclusão retorna conflito se houver imóveis relacionados.
+- `/cidades` e `/bairros`: referências globais. Qualquer imobiliária lista e cadastra; editar e excluir exige que o e-mail do token esteja em `SISTEMA_ADMIN_EMAILS` (senão 403). Exclusão retorna conflito se houver imóveis relacionados.
 - `/parcelas`: `GET` paginado por imobiliária, com filtros opcionais `contratoId` e `status`; `/:id` consulta uma parcela dentro do tenant.
-- `/contratos`: criação gera todas as parcelas em uma transação; alterações comuns não regeneram parcelas.
-- `/pagamentos`: `POST` registra pagamento, `GET` consulta histórico paginado, `POST /:id/estornar` registra estorno sem apagar histórico.
+- `/contratos`: criação gera todas as parcelas em uma transação e muda o imóvel para `ALUGADO`/`VENDIDO` (um segundo contrato no mesmo imóvel retorna 409). `POST /contratos/:id/cancelar` e `POST /contratos/:id/finalizar` encerram contratos ativos: cancelar sempre devolve o imóvel para `DISPONIVEL`; finalizar devolve só no aluguel. Excluir um contrato ativo também libera o imóvel. Trocar imóvel ou tipo exige cancelar e criar outro contrato. Enquanto houver contrato ativo, o status do imóvel não pode ser alterado manualmente e o imóvel não pode ser excluído.
+- Parcelas pendentes com vencimento anterior a hoje (fuso `FUSO_NEGOCIO`, padrão `America/Sao_Paulo`) passam a `ATRASADO` automaticamente nas consultas de parcelas e contratos, inclusive na área do cliente.
+- `/pagamentos`: `POST` registra pagamento (somente em contrato `ATIVO`), `GET` consulta histórico paginado, `POST /:id/estornar` registra estorno sem apagar histórico.
 - `/cliente-auth/ativar`: ativa acesso de um cliente existente com `clienteId` e senha, sob a imobiliária do token administrativo.
 
 No imóvel, `publicarPortalProprio` e `publicarPortalGeral` habilitam canais independentes. O portal só retorna imóveis disponíveis, não excluídos e explicitamente publicados. A resposta pública omite documentos, proprietário, endereço exato e dados privados.
@@ -85,11 +88,11 @@ Listagens retornam recurso(s) e `pagination` (`page`, `limit`, `total`, `pages`)
 
 As migrations são incrementais e não removem tabelas existentes. `20261201090000_backend_profissional` adiciona campos/tabelas com defaults ou nulabilidade; `20261201100000_fix_location_constraints` completa as chaves e índices das referências geográficas. Ambas foram aplicadas na base configurada e o diff entre schema e base ficou vazio. Não use `prisma migrate reset` nem `db push` para este projeto.
 
-Comandos úteis: `npm test`, `npm run prisma:validate`, `npm run prisma:generate`, `npx prisma migrate status`.
+Comandos úteis: `npm test`, `npm run test:integration`, `npm run prisma:validate`, `npm run prisma:generate`, `npx prisma migrate status`. A suíte de integração cria um banco aleatório `imobflow_test_*`, aplica as migrations, sobe a API, executa os fluxos HTTP e remove somente esse banco temporário ao terminar. O usuário MySQL configurado precisa poder criar e remover bancos; a base normal `imobiliaria` não é usada para as operações de teste.
 
 ## Limitações conhecidas
 
-- Os testes automatizados atualmente cobrem arredondamento e datas das parcelas; os testes de integração de isolamento/CRUD ainda precisam de uma base de teste dedicada.
+- Os testes unitários cobrem centavos e datas das parcelas; a suíte de integração cobre CRUD, portais, pagamentos e isolamento em um banco MySQL temporário.
 - Recuperação e verificação de e-mail precisam de um provedor de envio e armazenamento de tokens configurados.
 - O rate limit atual é em memória e por instância; use store compartilhado ao escalar horizontalmente.
 - A documentação de rotas está neste README; OpenAPI/Swagger não foi configurado.
