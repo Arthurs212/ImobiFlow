@@ -19,7 +19,7 @@ O banco é MySQL (`provider = "mysql"`). No Prisma 7, `@prisma/adapter-mariadb` 
 5. Em ambiente compartilhado/produção, aplique migrations existentes com `npm run prisma:migrate` (`prisma migrate deploy`).
 6. Inicie com `npm run dev` ou `npm start`.
 
-O runtime usa `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` e `DATABASE_NAME`. O CLI do Prisma usa `DATABASE_URL`. Ambos devem apontar para a mesma base. `SISTEMA_ADMIN_EMAILS` lista os e-mails de imobiliárias que administram cidades e bairros. `TRUST_PROXY=1` deve ser usado atrás de proxy reverso para o rate limit enxergar o IP real. `CORS_ORIGINS` recebe origens separadas por vírgula; em produção, informe explicitamente as origens permitidas. O `.env` não deve ser versionado.
+O runtime usa `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` e `DATABASE_NAME`. O CLI do Prisma usa `DATABASE_URL`. Ambos devem apontar para a mesma base. `CEP_API_URL` troca a API de CEP (padrão `https://viacep.com.br/ws`). `SISTEMA_ADMIN_EMAILS` lista os e-mails de imobiliárias que administram cidades e bairros. `TRUST_PROXY=1` deve ser usado atrás de proxy reverso para o rate limit enxergar o IP real. `CORS_ORIGINS` recebe origens separadas por vírgula; em produção, informe explicitamente as origens permitidas. O `.env` não deve ser versionado.
 
 ## Estrutura
 
@@ -42,9 +42,6 @@ Imóveis, proprietários, clientes e contratos usam exclusão lógica. Imóveis 
 | `GET /ready` | Verifica conexão com banco |
 | `POST /imobiliarias` | Cadastro de imobiliária |
 | `POST /auth/login` | Login administrativo |
-| `GET /portal/geral/imoveis` | Busca do portal geral |
-| `GET /portal/geral/imoveis/:id` | Detalhe público do portal geral |
-| `GET /portal/geral/filtros` | Filtros disponíveis no portal geral |
 | `GET /portal/imobiliaria/:slug/imoveis` | Busca do portal de uma imobiliária |
 | `GET /portal/imobiliaria/:slug/imoveis/:id` | Detalhe público do portal da imobiliária |
 | `GET /portal/imobiliaria/:slug/filtros` | Filtros disponíveis nesse portal |
@@ -52,7 +49,10 @@ Imóveis, proprietários, clientes e contratos usam exclusão lógica. Imóveis 
 
 ### Administrativas (Bearer administrativo)
 
+- `/imobiliarias/me`: `GET` devolve os dados da imobiliária logada (sem senha).
 - `/imobiliarias/slug`: `PATCH` define o slug público da conta autenticada.
+- `/imobiliarias/endereco`: `PATCH` com `cep`, `numero` e opcionalmente `complemento`/`endereco`; rua, bairro, cidade e estado vêm do CEP. O cadastro (`POST /imobiliarias`) também aceita esses campos.
+- `/cep/:cep`: `GET` consulta o CEP (ViaCEP) e garante que a cidade e o bairro existam no cadastro global; devolve `logradouro`, `cidade { id, nome, estado }` e `bairro { id, nome }` (ou `null`). Respostas: 400 CEP inválido, 404 não encontrado, 503 serviço de CEP fora do ar.
 - `/imoveis`: `GET`, `POST`; `/:id`: `GET`, `PUT`/`PATCH`, `DELETE` (soft delete).
 - `/proprietarios`, `/clientes`, `/contratos`: CRUD; listagens aceitam `page`, `limit` e busca/filtros disponíveis no recurso.
 - `/cidades` e `/bairros`: referências globais. Qualquer imobiliária lista e cadastra; editar e excluir exige que o e-mail do token esteja em `SISTEMA_ADMIN_EMAILS` (senão 403). Exclusão retorna conflito se houver imóveis relacionados.
@@ -62,7 +62,7 @@ Imóveis, proprietários, clientes e contratos usam exclusão lógica. Imóveis 
 - `/pagamentos`: `POST` registra pagamento (somente em contrato `ATIVO`), `GET` consulta histórico paginado, `POST /:id/estornar` registra estorno sem apagar histórico.
 - `/cliente-auth/ativar`: ativa acesso de um cliente existente com `clienteId` e senha, sob a imobiliária do token administrativo.
 
-No imóvel, `publicarPortalProprio` e `publicarPortalGeral` habilitam canais independentes. O portal só retorna imóveis disponíveis, não excluídos e explicitamente publicados. A resposta pública omite documentos, proprietário, endereço exato e dados privados.
+No imóvel, basta enviar `cep` e `numero`: se `cidadeId`/`bairroId` não forem informados, o sistema preenche cidade, bairro, estado e rua pelo CEP, criando cidade e bairro quando ainda não existem. Se o CEP não tiver rua (CEP geral da cidade), envie `endereco`. Cada imobiliária tem apenas a sua vitrine (`/portal/imobiliaria/:slug`); não há portal geral. `publicarPortalProprio` publica o imóvel na vitrine da própria imobiliária (a coluna antiga `publicarPortalGeral` continua no banco, sem uso). O portal só retorna imóveis disponíveis, não excluídos e explicitamente publicados. A resposta pública omite documentos, proprietário, endereço exato e dados privados.
 
 ### Área do cliente (Bearer de cliente)
 

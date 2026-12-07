@@ -13,6 +13,7 @@ import cidadeRoutes from "./modules/cidade/cidade.routes.js";
 import bairroRoutes from "./modules/bairro/bairro.routes.js";
 import portalRoutes from "./modules/portal/portal.routes.js";
 import clienteAuthRoutes from "./modules/cliente-auth/cliente-auth.routes.js";
+import cepRoutes from "./modules/cep/cep.routes.js";
 
 const app = express();
 const origins = (process.env.CORS_ORIGINS || "").split(",").map((value) => value.trim()).filter(Boolean);
@@ -49,16 +50,18 @@ app.use("/cidades", cidadeRoutes);
 app.use("/bairros", bairroRoutes);
 app.use("/portal", portalRoutes);
 app.use("/cliente-auth", clienteAuthRoutes);
+app.use("/cep", cepRoutes);
 
 app.use((req, res) => res.status(404).json({ mensagem: "Rota não encontrada." }));
-app.use((error, _req, res, _next) => {
+app.use((error, req, res, _next) => {
   const prismaCode = error?.code;
   let status = Number.isInteger(error?.status) ? error.status : 500;
-  let mensagem = status < 500 ? error.message : "Erro interno do servidor.";
+  let mensagem = status < 500 || error?.expose ? error.message : "Erro interno do servidor.";
   if (prismaCode === "P2002") { status = 409; mensagem = "Registro duplicado."; }
   else if (prismaCode === "P2025" || prismaCode === "P2003") { status = 404; mensagem = "Registro relacionado não encontrado."; }
   else if (error?.type === "entity.parse.failed") { status = 400; mensagem = "JSON inválido."; }
-  if (status >= 500 && process.env.NODE_ENV !== "production") console.error("Erro interno da API", { name: error?.name, code: error?.code });
+  // Sempre registra erros internos (inclusive em produção) para saber o que quebrou; o cliente só recebe a mensagem genérica.
+  if (status >= 500) console.error(new Date().toISOString(), "Erro interno da API", `${req.method} ${req.originalUrl}`, { name: error?.name, code: error?.code, message: error?.message, ...(process.env.NODE_ENV !== "production" ? { stack: error?.stack } : {}) });
   res.status(status).json({ mensagem });
 });
 

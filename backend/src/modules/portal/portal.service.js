@@ -37,8 +37,8 @@ function publicProperty(item) {
   return { ...item, fotos: Array.isArray(item.fotos) ? item.fotos.filter((photo) => typeof photo === "string" && photo.length <= 2048) : [] };
 }
 
+// Vitrine pública: só imóveis da imobiliária do slug, publicados no portal dela.
 async function context(slug) {
-  if (!slug) return { where: { publicarPortalGeral: true, imobiliaria: { deletedAt: null } } };
   const imobiliaria = await prisma.imobiliaria.findFirst({ where: { slug, deletedAt: null }, select: { id: true, nome: true, slug: true } });
   if (!imobiliaria) throw notFound("Portal não encontrado.");
   return { imobiliaria, where: { imobiliariaId: imobiliaria.id, publicarPortalProprio: true } };

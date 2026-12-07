@@ -59,6 +59,13 @@ model Imobiliaria {
   email         String         @unique
   senha         String
   telefone      String?
+  cep           String?        @db.VarChar(8)
+  endereco      String?
+  numero        String?
+  complemento   String?
+  bairro        String?
+  cidade        String?
+  estado        String?        @db.VarChar(2)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   deletedAt     DateTime?

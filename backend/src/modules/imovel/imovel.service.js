@@ -1,18 +1,23 @@
 import prisma from "../../config/prisma.js";
+import { normalizarCep, resolverCep } from "../cep/cep.service.js";
 import { assertId, conflict, invalid, moneyToCents, notFound, pagination, requiredString } from "../../utils/errors.js";
 
 const temContratoAtivo = async (imovelId, imobiliariaId) => Boolean(await prisma.contrato.count({ where: { imovelId, ...(imobiliariaId ? { imobiliariaId } : {}), status: "ATIVO", deletedAt: null } }));
 
-const fields = ["titulo", "descricao", "tipo", "finalidade", "valorVenda", "valorAluguel", "quartos", "suites", "banheiros", "vagasGaragem", "areaConstruida", "areaTerreno", "mobiliado", "piscina", "varanda", "elevador", "permiteAnimais", "endereco", "numero", "complemento", "cep", "cidadeNome", "bairroNome", "estado", "cidadeId", "bairroId", "fotos", "documentos", "status", "publicarPortalProprio", "publicarPortalGeral"];
+const fields = ["titulo", "descricao", "tipo", "finalidade", "valorVenda", "valorAluguel", "quartos", "suites", "banheiros", "vagasGaragem", "areaConstruida", "areaTerreno", "mobiliado", "piscina", "varanda", "elevador", "permiteAnimais", "endereco", "numero", "complemento", "cep", "cidadeNome", "bairroNome", "estado", "cidadeId", "bairroId", "fotos", "documentos", "status", "publicarPortalProprio"];
 const countFields = ["quartos", "suites", "banheiros", "vagasGaragem"];
-const boolFields = ["mobiliado", "piscina", "varanda", "elevador", "permiteAnimais", "publicarPortalProprio", "publicarPortalGeral"];
+const boolFields = ["mobiliado", "piscina", "varanda", "elevador", "permiteAnimais", "publicarPortalProprio"];
 const decimalFields = ["valorVenda", "valorAluguel", "areaConstruida", "areaTerreno"];
 
 function validateData(input, partial = false) {
   const data = Object.fromEntries(fields.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
-  for (const key of ["titulo", "descricao", "tipo", "finalidade", "endereco"]) {
+  for (const key of ["titulo", "descricao", "tipo", "finalidade"]) {
     if (!partial || data[key] !== undefined) data[key] = requiredString(data[key], key);
   }
+  if (data.cep != null) data.cep = normalizarCep(data.cep);
+  // O endereço pode vir escrito ou ser preenchido pelo CEP.
+  if (data.endereco !== undefined) data.endereco = requiredString(data.endereco, "endereco");
+  else if (!partial && !data.cep) throw invalid("Informe o endereço ou o CEP.");
   if (data.finalidade && !["ALUGUEL", "VENDA", "AMBOS"].includes(data.finalidade)) throw invalid("Finalidade inválida.");
   if (data.status && !["DISPONIVEL", "RESERVADO", "ALUGADO", "VENDIDO"].includes(data.status)) throw invalid("Status inválido.");
   for (const key of countFields) if (data[key] != null && (!Number.isInteger(Number(data[key])) || Number(data[key]) < 0 || Number(data[key]) > 100)) throw invalid(`${key} deve ser inteiro entre 0 e 100.`); else if (data[key] != null) data[key] = Number(data[key]);
@@ -31,6 +36,22 @@ function validateData(input, partial = false) {
     if (data.bairroId && !data.cidadeId) throw invalid("Informe a cidade junto com o bairro.");
   }
   return data;
+}
+
+// Quando chega um CEP novo (e a cidade/bairro não foram escolhidos à mão),
+// busca o endereço na API de CEP e preenche cidade, bairro, estado e rua.
+async function aplicarCep(data, existing = {}) {
+  if (!data.cep || data.cep === existing.cep || data.cidadeId !== undefined || data.bairroId !== undefined) return;
+  const endereco = await resolverCep(data.cep);
+  data.cidadeId = endereco.cidade.id;
+  data.cidadeNome = endereco.cidade.nome;
+  data.estado = endereco.cidade.estado;
+  data.bairroId = endereco.bairro?.id ?? null;
+  data.bairroNome = endereco.bairro?.nome ?? null;
+  if (data.endereco === undefined) {
+    if (endereco.logradouro) data.endereco = endereco.logradouro;
+    else if (!existing.endereco) throw invalid("Este CEP não tem rua cadastrada; informe o endereço.");
+  }
 }
 
 async function validateLocation(data, existing = {}) {
@@ -57,6 +78,7 @@ export async function criarImovel(input, imobiliariaId) {
   data.proprietarioId = assertId(input.proprietarioId, "Proprietário");
   const owner = await prisma.proprietario.findFirst({ where: { id: data.proprietarioId, imobiliariaId, deletedAt: null }, select: { id: true } });
   if (!owner) throw notFound("Proprietário não encontrado.");
+  await aplicarCep(data);
   await validateLocation(data);
   return prisma.imovel.create({ data: { ...data, imobiliariaId, proprietarioId: data.proprietarioId } });
 }
@@ -98,6 +120,7 @@ export async function atualizarImovel(value, input, imobiliariaId) {
     if (!await prisma.proprietario.findFirst({ where: { id: proprietarioId, imobiliariaId, deletedAt: null }, select: { id: true } })) throw notFound("Proprietário não encontrado.");
     data.proprietarioId = proprietarioId;
   }
+  await aplicarCep(data, existing);
   await validateLocation(data, existing);
   return prisma.imovel.update({ where: { id }, data });
 }

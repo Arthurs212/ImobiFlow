@@ -1,9 +1,7 @@
 import { Router } from "express";
-import { listarGeral, opcoesGerais, detalheGeral, listarImobiliaria, opcoesImobiliaria, detalheImobiliaria } from "./portal.controller.js";
+import { listarImobiliaria, opcoesImobiliaria, detalheImobiliaria } from "./portal.controller.js";
+// Cada imobiliária tem a sua vitrine pública, identificada pelo slug. Não existe portal geral.
 const router = Router();
-router.get("/geral/filtros", opcoesGerais);
-router.get("/geral/imoveis", listarGeral);
-router.get("/geral/imoveis/:id", detalheGeral);
 router.get("/imobiliaria/:slug/filtros", opcoesImobiliaria);
 router.get("/imobiliaria/:slug/imoveis", listarImobiliaria);
 router.get("/imobiliaria/:slug/imoveis/:id", detalheImobiliaria);

@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
+import http from "node:http";
 import mariadb from "mariadb";
 
 const databaseName = `imobflow_test_${Date.now()}_${randomBytes(3).toString("hex")}`;
@@ -11,6 +12,19 @@ const port = 38000 + Math.floor(Math.random() * 10000);
 const baseUrl = `http://127.0.0.1:${port}`;
 const jwtSecret = randomBytes(48).toString("hex");
 const suffix = randomBytes(4).toString("hex");
+// ViaCEP falso: respostas fixas para os testes não dependerem da internet.
+const cepPort = 48000 + Math.floor(Math.random() * 10000);
+const fakeCeps = {
+  "01310100": { cep: "01310-100", logradouro: "Avenida Paulista", complemento: "", bairro: "Bela Vista", localidade: "São Paulo", uf: "SP" },
+  "13000000": { cep: "13000-000", logradouro: "", complemento: "", bairro: "", localidade: "Campinas", uf: "SP" },
+  "99999999": { erro: true }
+};
+const cepServer = http.createServer((req, res) => {
+  const cep = (req.url.match(/^\/(\d{8})\/json\/$/) || [])[1];
+  if (cep === "88888888") { res.writeHead(500); return res.end(); }
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(fakeCeps[cep] || { erro: true }));
+});
 let createdDatabase = false;
 let server;
 let checks = 0;
@@ -40,7 +54,7 @@ function databaseOptions() {
 function cliEnvironment() {
   const url = new URL(process.env.DATABASE_URL);
   url.pathname = `/${databaseName}`;
-  return { ...process.env, DATABASE_URL: url.toString(), DATABASE_NAME: databaseName, PORT: String(port), JWT_SECRET: jwtSecret, NODE_ENV: "test", SISTEMA_ADMIN_EMAILS: `a-${suffix}@example.test` };
+  return { ...process.env, DATABASE_URL: url.toString(), DATABASE_NAME: databaseName, PORT: String(port), JWT_SECRET: jwtSecret, NODE_ENV: "test", SISTEMA_ADMIN_EMAILS: `a-${suffix}@example.test`, CEP_API_URL: `http://127.0.0.1:${cepPort}` };
 }
 
 function runMigrations(env) {
@@ -86,6 +100,7 @@ async function main() {
     await connection.end();
   }
 
+  await new Promise((resolve) => cepServer.listen(cepPort, "127.0.0.1", resolve));
   const env = cliEnvironment();
   runMigrations(env);
   await startServer(env);
@@ -101,6 +116,23 @@ async function main() {
 
   const tenantA = await registerTenant("A", 0);
   const tenantB = await registerTenant("B", 1);
+
+  // CEP
+  await request("/cep/01310100", { expected: 401 });
+  const cepResult = (await request("/cep/01310-100", { token: tenantA.token })).endereco;
+  check(cepResult.logradouro === "Avenida Paulista" && cepResult.cidade.nome === "São Paulo" && cepResult.cidade.estado === "SP" && cepResult.bairro.nome === "Bela Vista", "CEP traz rua, bairro, cidade e estado");
+  const cepAgain = (await request("/cep/01310100", { token: tenantB.token })).endereco;
+  check(cepAgain.cidade.id === cepResult.cidade.id && cepAgain.bairro.id === cepResult.bairro.id, "mesmo CEP não duplica cidade nem bairro");
+  await request("/cep/123", { token: tenantA.token, expected: 400 });
+  await request("/cep/99999999", { token: tenantA.token, expected: 404 });
+  const cepDown = await request("/cep/88888888", { token: tenantA.token, expected: 503 });
+  check(/indisponível/.test(cepDown.mensagem), "falha da API de CEP vira mensagem clara");
+  const tenantC = await request("/imobiliarias", { method: "POST", expected: 201, body: { nome: `ImobFlow Teste C ${suffix}`, cnpj: String(Date.now() + 2).slice(-14).padStart(14, "0"), email: `c-${suffix}@example.test`, senha: "Senha-de-teste-903!", cep: "01310100", numero: "1000", complemento: "Sala 5" } });
+  check(tenantC.imobiliaria.endereco === "Avenida Paulista" && tenantC.imobiliaria.cidade === "São Paulo" && tenantC.imobiliaria.numero === "1000" && !("senha" in tenantC.imobiliaria), "cadastro da imobiliária com CEP");
+  const addressUpdate = await request("/imobiliarias/endereco", { method: "PATCH", token: tenantB.token, body: { cep: "13000-000", endereco: "Rua do Escritório", numero: "42" } });
+  check(addressUpdate.imobiliaria.cidade === "Campinas" && addressUpdate.imobiliaria.endereco === "Rua do Escritório" && addressUpdate.imobiliaria.bairro === null, "endereço da imobiliária atualizado pelo CEP");
+  const me = await request("/imobiliarias/me", { token: tenantB.token });
+  check(me.imobiliaria.cep === "13000000" && !("senha" in me.imobiliaria), "consulta dos próprios dados sem senha");
   const changedSlug = `imob-teste-${suffix}`;
   const slugUpdate = await request("/imobiliarias/slug", { method: "PATCH", token: tenantA.token, body: { slug: changedSlug } });
   tenantA.slug = slugUpdate.imobiliaria.slug;
@@ -136,6 +168,14 @@ async function main() {
     fotos: ["https://example.test/foto.jpg"], documentos: ["documento-privado.pdf"]
   } })).imovel;
   await request(`/imoveis/${property.id}`, { token: tenantA.token });
+  const cepProperty = (await request("/imoveis", { method: "POST", token: tenantA.token, expected: 201, body: { proprietarioId: ownerA.id, titulo: "Apartamento pelo CEP", descricao: "Teste", tipo: "Apartamento", finalidade: "VENDA", valorVenda: "500000.00", cep: "01310-100", numero: "1500" } })).imovel;
+  check(cepProperty.endereco === "Avenida Paulista" && cepProperty.cidadeId === cepResult.cidade.id && cepProperty.bairroId === cepResult.bairro.id && cepProperty.estado === "SP" && cepProperty.cep === "01310100", "imóvel preenchido pelo CEP");
+  await request("/imoveis", { method: "POST", token: tenantA.token, expected: 400, body: { proprietarioId: ownerA.id, titulo: "Sem rua", descricao: "Teste", tipo: "Casa", finalidade: "VENDA", valorVenda: "1.00", cep: "13000000" } });
+  const noStreet = (await request("/imoveis", { method: "POST", token: tenantA.token, expected: 201, body: { proprietarioId: ownerA.id, titulo: "CEP geral", descricao: "Teste", tipo: "Casa", finalidade: "VENDA", valorVenda: "1.00", cep: "13000000", endereco: "Rua digitada" } })).imovel;
+  check(noStreet.endereco === "Rua digitada" && noStreet.cidadeNome === "Campinas" && noStreet.bairroId === null, "CEP sem rua usa o endereço digitado");
+  const movedProperty = (await request(`/imoveis/${noStreet.id}`, { method: "PATCH", token: tenantA.token, body: { cep: "01310100" } })).imovel;
+  check(movedProperty.cidadeId === cepResult.cidade.id && movedProperty.endereco === "Avenida Paulista", "trocar o CEP atualiza o endereço do imóvel");
+  await request("/imoveis", { method: "POST", token: tenantA.token, expected: 400, body: { proprietarioId: ownerA.id, titulo: "Sem nada", descricao: "Teste", tipo: "Casa", finalidade: "VENDA", valorVenda: "1.00" } });
   await request(`/imoveis/${property.id}`, { token: tenantB.token, expected: 404 });
   await request(`/imoveis/${property.id}`, { method: "PATCH", token: tenantB.token, expected: 404, body: { titulo: "Tentativa cross tenant" } });
   await request("/imoveis", { method: "POST", token: tenantA.token, expected: 404, body: { proprietarioId: ownerB.id, titulo: "Proprietário alheio", descricao: "Teste", tipo: "Casa", finalidade: "ALUGUEL", valorAluguel: "10.00", endereco: "Rua" } });
@@ -144,12 +184,11 @@ async function main() {
   await request(`/imoveis/${property.id}`, { method: "PATCH", token: tenantA.token, body: { publicarPortalProprio: true } });
   const ownPortal = await request(`/portal/imobiliaria/${tenantA.slug}/imoveis?cidadeId=${city.id}&bairroId=${neighborhood.id}&finalidade=ALUGUEL&valorMin=90&valorMax=110&quartos=3&suites=1&banheiros=2&vagasGaragem=1&areaMin=80&mobiliado=true&piscina=true&varanda=true&permiteAnimais=true`);
   check(ownPortal.imoveis.some((item) => item.id === property.id), "filtros combinados do portal próprio");
-  const generalBeforePublish = await request("/portal/geral/imoveis");
-  check(!generalBeforePublish.imoveis.some((item) => item.id === property.id), "publicação própria não ativa automaticamente o portal geral");
-  await request(`/imoveis/${property.id}`, { method: "PATCH", token: tenantA.token, body: { publicarPortalGeral: true } });
-  const generalAfterPublish = await request("/portal/geral/imoveis");
-  check(generalAfterPublish.imoveis.some((item) => item.id === property.id), "publicação geral independente");
-  const generalPortal = await request(`/portal/geral/imoveis/${property.id}`);
+  await request("/portal/geral/imoveis", { expected: 404 });
+  const otherPortal = await request(`/portal/imobiliaria/${tenantB.slug}/imoveis`);
+  check(!otherPortal.imoveis.some((item) => item.id === property.id), "vitrine da B não mostra imóvel da A");
+  await request(`/portal/imobiliaria/${tenantB.slug}/imoveis/${property.id}`, { expected: 404 });
+  const generalPortal = await request(`/portal/imobiliaria/${tenantA.slug}/imoveis/${property.id}`);
   check(!("documentos" in generalPortal.imovel) && !("proprietario" in generalPortal.imovel) && !("endereco" in generalPortal.imovel), "projeção pública omite dados privados");
   const options = await request(`/portal/imobiliaria/${tenantA.slug}/filtros`);
   check(options.cidades.some((item) => item.id === city.id) && options.bairros.some((item) => item.id === neighborhood.id), "opções refletem imóveis publicados");
@@ -161,7 +200,7 @@ async function main() {
   const rentedProperty = await request(`/imoveis/${property.id}`, { token: tenantA.token });
   check(rentedProperty.imovel.status === "ALUGADO", "contrato de aluguel marca o imóvel como ALUGADO");
   await request("/contratos", { method: "POST", token: tenantA.token, expected: 409, body: { clienteId: clientA2.id, imovelId: property.id, tipo: "ALUGUEL", dataInicio: "2026-01-31", valorTotal: "100.00", quantidadeParcelas: 1, diaVencimento: 31 } });
-  await request(`/portal/geral/imoveis/${property.id}`, { expected: 404 });
+  await request(`/portal/imobiliaria/${tenantA.slug}/imoveis/${property.id}`, { expected: 404 });
   await request(`/imoveis/${property.id}`, { method: "PATCH", token: tenantA.token, expected: 409, body: { status: "DISPONIVEL" } });
   await request(`/imoveis/${property.id}`, { method: "DELETE", token: tenantA.token, expected: 409 });
   await request(`/contratos/${contract.id}`, { method: "PATCH", token: tenantA.token, expected: 409, body: { tipo: "VENDA" } });
@@ -225,9 +264,10 @@ async function main() {
   const afterContractDelete = await request("/cliente-auth/me/contratos", { token: customerLogin.token });
   check(afterContractDelete.contratos.length === 0, "contrato excluído não aparece ao cliente");
   await request(`/imoveis/${property.id}`, { method: "DELETE", token: tenantA.token, expected: 204 });
-  const portalAfterDelete = await request(`/portal/geral/imoveis/${property.id}`, { expected: 404 });
+  const portalAfterDelete = await request(`/portal/imobiliaria/${tenantA.slug}/imoveis/${property.id}`, { expected: 404 });
   check(Boolean(portalAfterDelete.mensagem), "imóvel excluído some do portal");
   await request(`/imoveis/${property.id}`, { token: tenantA.token, expected: 404 });
+  for (const item of [cepProperty, noStreet]) await request(`/imoveis/${item.id}`, { method: "DELETE", token: tenantA.token, expected: 204 });
   await request(`/proprietarios/${ownerA.id}`, { method: "DELETE", token: tenantA.token, expected: 204 });
   await request(`/proprietarios/${ownerA.id}`, { token: tenantA.token, expected: 404 });
   const deletedClient = (await request("/clientes", { method: "POST", token: tenantA.token, expected: 201, body: { nome: "Cliente descartável", cpf: `777${suffix}` } })).cliente;
@@ -251,6 +291,7 @@ try {
   process.stderr.write(`FALHOU: ${error.stack || error.message}\n`);
   process.exitCode = 1;
 } finally {
+  cepServer.close();
   if (server && server.exitCode === null) {
     server.kill();
     await new Promise((resolve) => server.once("exit", resolve));
