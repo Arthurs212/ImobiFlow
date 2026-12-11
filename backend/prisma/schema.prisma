@@ -52,28 +52,36 @@ enum FormaPagamento {
 }
 
 model Imobiliaria {
-  id            Int            @id @default(autoincrement())
-  nome          String
-  slug          String?        @unique
-  cnpj          String         @unique
-  email         String         @unique
-  senha         String
-  telefone      String?
-  cep           String?        @db.VarChar(8)
-  endereco      String?
-  numero        String?
-  complemento   String?
-  bairro        String?
-  cidade        String?
-  estado        String?        @db.VarChar(2)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  deletedAt     DateTime?
-  proprietarios Proprietario[]
-  clientes      Cliente[]
-  imoveis       Imovel[]
-  contratos     Contrato[]
-  clienteContas ClienteConta[]
+  id                    Int                    @id @default(autoincrement())
+  nome                  String
+  slug                  String?                @unique
+  cnpj                  String                 @unique
+  email                 String                 @unique
+  senha                 String
+  telefone              String?
+  cep                   String?                @db.VarChar(8)
+  endereco              String?
+  numero                String?
+  complemento           String?
+  bairro                String?
+  cidade                String?
+  estado                String?                @db.VarChar(2)
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  deletedAt             DateTime?
+  proprietarios         Proprietario[]
+  clientes              Cliente[]
+  imoveis               Imovel[]
+  contratos             Contrato[]
+  clienteContas         ClienteConta[]
+  configuracaoAgenda    ConfiguracaoAgenda?
+  horariosAtendimento   HorarioAtendimento[]
+  bloqueiosAgenda       BloqueioAgenda[]
+  agendamentos          Agendamento[]
+  historicoAgendamentos AgendamentoHistorico[]
+  integracoesGoogle     IntegracaoGoogle[]
+  notificacoes          Notificacao[]
+  tarefas               TarefaSegundoPlano[]
 
   @@map("imobiliarias")
 }
@@ -108,22 +116,24 @@ model Cliente {
   imobiliaria   Imobiliaria    @relation(fields: [imobiliariaId], references: [id])
   contratos     Contrato[]
   contas        ClienteConta[]
+  agendamentos  Agendamento[]
 
   @@index([imobiliariaId])
   @@map("clientes")
 }
 
 model ClienteConta {
-  id                Int         @id @default(autoincrement())
+  id                Int           @id @default(autoincrement())
   imobiliariaId     Int
   clienteId         Int
   email             String
   senha             String
   emailVerificadoEm DateTime?
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
-  cliente           Cliente     @relation(fields: [clienteId], references: [id])
-  imobiliaria       Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  cliente           Cliente       @relation(fields: [clienteId], references: [id])
+  imobiliaria       Imobiliaria   @relation(fields: [imobiliariaId], references: [id])
+  agendamentos      Agendamento[]
 
   @@unique([imobiliariaId, clienteId])
   @@unique([imobiliariaId, email])
@@ -197,6 +207,8 @@ model Imovel {
   cidade                Cidade?          @relation(fields: [cidadeId], references: [id], onDelete: Restrict)
   bairro                Bairro?          @relation(fields: [bairroId], references: [id], onDelete: Restrict)
   contratos             Contrato[]
+  bloqueiosAgenda       BloqueioAgenda[]
+  agendamentos          Agendamento[]
 
   @@index([imobiliariaId])
   @@index([proprietarioId])
@@ -272,4 +284,328 @@ model Pagamento {
 
   @@index([parcelaId, status])
   @@map("pagamentos")
+}
+
+// ---------------------------------------------------------------------------
+// Módulo de agendamentos de visitas
+// ---------------------------------------------------------------------------
+
+enum StatusAgendamento {
+  SOLICITADA
+  PENDENTE
+  CONFIRMADA
+  REAGENDAMENTO_SOLICITADO
+  REAGENDADA
+  EM_ANDAMENTO
+  CONCLUIDA
+  CANCELAMENTO_SOLICITADO
+  CANCELADA
+  NAO_COMPARECEU
+}
+
+enum OrigemAgendamento {
+  PORTAL
+  AREA_CLIENTE
+  PAINEL
+}
+
+enum ResultadoVisita {
+  GOSTOU
+  SEM_INTERESSE
+  DESEJA_PROPOSTA
+  NOVA_VISITA
+  OUTRO
+}
+
+enum AtorAgendamento {
+  IMOBILIARIA
+  CLIENTE
+  VISITANTE
+  SISTEMA
+}
+
+enum AcaoAgendamento {
+  CRIADO
+  CONFIRMADO
+  REAGENDADO
+  REAGENDAMENTO_SOLICITADO
+  REAGENDAMENTO_RECUSADO
+  CANCELAMENTO_SOLICITADO
+  CANCELAMENTO_RECUSADO
+  CANCELADO
+  STATUS_ALTERADO
+  RESPONSAVEL_ALTERADO
+  RESULTADO_REGISTRADO
+  DADOS_ALTERADOS
+}
+
+enum TipoBloqueio {
+  ALMOCO
+  REUNIAO
+  COMPROMISSO
+  FERIADO
+  AUSENCIA
+  OUTRO
+}
+
+enum EscopoConflitoAgenda {
+  IMOBILIARIA
+  IMOVEL
+}
+
+enum StatusSincronizacao {
+  NAO_APLICAVEL
+  PENDENTE
+  SINCRONIZADO
+  ERRO
+}
+
+enum StatusIntegracao {
+  ATIVA
+  ERRO
+  REVOGADA
+  DESCONECTADA
+}
+
+enum TipoTarefa {
+  GOOGLE_SYNC
+  ENVIAR_NOTIFICACAO
+}
+
+enum StatusTarefa {
+  PENDENTE
+  PROCESSANDO
+  CONCLUIDA
+  FALHOU
+}
+
+enum CanalNotificacao {
+  INTERNA
+  EMAIL
+  WHATSAPP
+}
+
+enum StatusNotificacao {
+  PENDENTE
+  ENVIADA
+  IGNORADA
+  FALHOU
+}
+
+enum TipoNotificacao {
+  SOLICITACAO_RECEBIDA
+  VISITA_CONFIRMADA
+  REAGENDAMENTO_SOLICITADO
+  REAGENDAMENTO_REALIZADO
+  REAGENDAMENTO_RECUSADO
+  CANCELAMENTO_SOLICITADO
+  CANCELAMENTO_RECUSADO
+  VISITA_CANCELADA
+  LEMBRETE
+  INTEGRACAO_GOOGLE_ERRO
+}
+
+// Uma por imobiliária. Criada com os valores padrão na primeira consulta.
+model ConfiguracaoAgenda {
+  id                        Int                  @id @default(autoincrement())
+  imobiliariaId             Int                  @unique
+  fusoHorario               String               @default("America/Sao_Paulo") @db.VarChar(64)
+  duracaoVisitaMinutos      Int                  @default(60)
+  intervaloMinutos          Int                  @default(0)
+  antecedenciaMinimaMinutos Int                  @default(120)
+  limiteDiasFuturos         Int                  @default(30)
+  confirmacaoAutomatica     Boolean              @default(false)
+  agendamentoPublicoAtivo   Boolean              @default(false)
+  escopoConflito            EscopoConflitoAgenda @default(IMOBILIARIA)
+  lembretesMinutos          Json?
+  notificarVisitanteEmail   Boolean              @default(true)
+  notificarImobiliariaEmail Boolean              @default(false)
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
+  imobiliaria               Imobiliaria          @relation(fields: [imobiliariaId], references: [id])
+
+  @@map("configuracoes_agenda")
+}
+
+// Faixas de atendimento por dia da semana (0 = domingo). Minutos desde 00:00 no fuso da imobiliária.
+model HorarioAtendimento {
+  id            Int         @id @default(autoincrement())
+  imobiliariaId Int
+  responsavelId Int?
+  diaSemana     Int
+  inicioMinutos Int
+  fimMinutos    Int
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  imobiliaria   Imobiliaria @relation(fields: [imobiliariaId], references: [id])
+
+  @@index([imobiliariaId, diaSemana])
+  @@map("horarios_atendimento")
+}
+
+// Sem imóvel e sem responsável, o bloqueio vale para a imobiliária inteira.
+model BloqueioAgenda {
+  id            Int          @id @default(autoincrement())
+  imobiliariaId Int
+  imovelId      Int?
+  responsavelId Int?
+  tipo          TipoBloqueio @default(OUTRO)
+  motivo        String?
+  descricao     String?      @db.Text
+  dataInicio    DateTime
+  dataFim       DateTime
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  imobiliaria   Imobiliaria  @relation(fields: [imobiliariaId], references: [id])
+  imovel        Imovel?      @relation(fields: [imovelId], references: [id])
+
+  @@index([imobiliariaId, dataInicio])
+  @@index([imovelId])
+  @@map("bloqueios_agenda")
+}
+
+model Agendamento {
+  id                   Int                    @id @default(autoincrement())
+  imobiliariaId        Int
+  imovelId             Int
+  clienteId            Int?
+  clienteContaId       Int?
+  responsavelId        Int?
+  nomeVisitante        String
+  telefoneVisitante    String?                @db.VarChar(20)
+  emailVisitante       String?
+  dataInicio           DateTime
+  dataFim              DateTime
+  status               StatusAgendamento
+  statusAnterior       StatusAgendamento?
+  origem               OrigemAgendamento
+  observacoes          String?                @db.Text
+  observacoesInternas  String?                @db.Text
+  solicitacaoInicio    DateTime?
+  solicitacaoFim       DateTime?
+  solicitacaoMotivo    String?                @db.Text
+  motivoCancelamento   String?                @db.Text
+  resultado            ResultadoVisita?
+  resultadoObservacoes String?                @db.Text
+  codigoAcessoHash     String?                @unique @db.Char(64)
+  confirmadoEm         DateTime?
+  canceladoEm          DateTime?
+  concluidoEm          DateTime?
+  googleEventId        String                 @db.VarChar(64)
+  googleCalendarId     String?
+  sincronizacaoStatus  StatusSincronizacao    @default(NAO_APLICAVEL)
+  sincronizacaoErro    String?                @db.Text
+  sincronizadoEm       DateTime?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  deletedAt            DateTime?
+  imobiliaria          Imobiliaria            @relation(fields: [imobiliariaId], references: [id])
+  imovel               Imovel                 @relation(fields: [imovelId], references: [id])
+  cliente              Cliente?               @relation(fields: [clienteId], references: [id])
+  clienteConta         ClienteConta?          @relation(fields: [clienteContaId], references: [id])
+  historico            AgendamentoHistorico[]
+  notificacoes         Notificacao[]
+
+  @@index([imobiliariaId, dataInicio])
+  @@index([imobiliariaId, status])
+  @@index([imovelId, dataInicio])
+  @@index([responsavelId, dataInicio])
+  @@index([clienteId])
+  @@index([clienteContaId])
+  @@map("agendamentos")
+}
+
+model AgendamentoHistorico {
+  id                 Int                @id @default(autoincrement())
+  agendamentoId      Int
+  imobiliariaId      Int
+  acao               AcaoAgendamento
+  statusAnterior     StatusAgendamento?
+  statusNovo         StatusAgendamento?
+  dataInicioAnterior DateTime?
+  dataFimAnterior    DateTime?
+  dataInicioNova     DateTime?
+  dataFimNova        DateTime?
+  ator               AtorAgendamento
+  atorId             Int?
+  motivo             String?            @db.Text
+  detalhes           Json?
+  createdAt          DateTime           @default(now())
+  agendamento        Agendamento        @relation(fields: [agendamentoId], references: [id])
+  imobiliaria        Imobiliaria        @relation(fields: [imobiliariaId], references: [id])
+
+  @@index([agendamentoId, createdAt])
+  @@index([imobiliariaId])
+  @@map("agendamentos_historico")
+}
+
+// Conta Google conectada. chave = "IMOBILIARIA" (agenda da imobiliária) ou, no futuro, "RESPONSAVEL:<id>".
+model IntegracaoGoogle {
+  id                    Int              @id @default(autoincrement())
+  imobiliariaId         Int
+  chave                 String           @db.VarChar(64)
+  responsavelId         Int?
+  googleEmail           String?
+  calendarId            String?
+  refreshTokenCripto    String?          @db.Text
+  accessTokenCripto     String?          @db.Text
+  accessTokenExpiraEm   DateTime?
+  escopos               String?          @db.Text
+  status                StatusIntegracao @default(ATIVA)
+  ultimoErro            String?          @db.Text
+  ultimaSincronizacaoEm DateTime?
+  conectadoEm           DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  imobiliaria           Imobiliaria      @relation(fields: [imobiliariaId], references: [id])
+
+  @@unique([imobiliariaId, chave])
+  @@map("integracoes_google")
+}
+
+// Notificações internas (painel) e mensagens externas (e-mail; WhatsApp no futuro).
+model Notificacao {
+  id                Int               @id @default(autoincrement())
+  imobiliariaId     Int
+  agendamentoId     Int?
+  tipo              TipoNotificacao
+  canal             CanalNotificacao
+  destinatario      String?
+  titulo            String
+  mensagem          String            @db.Text
+  status            StatusNotificacao @default(PENDENTE)
+  chaveDeduplicacao String?           @unique @db.VarChar(191)
+  lidaEm            DateTime?
+  enviadaEm         DateTime?
+  erro              String?           @db.Text
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  imobiliaria       Imobiliaria       @relation(fields: [imobiliariaId], references: [id])
+  agendamento       Agendamento?      @relation(fields: [agendamentoId], references: [id])
+
+  @@index([imobiliariaId, canal, lidaEm])
+  @@index([agendamentoId])
+  @@map("notificacoes")
+}
+
+// Fila simples no próprio MySQL (outbox): trabalhos que dependem de serviços externos.
+model TarefaSegundoPlano {
+  id                 Int          @id @default(autoincrement())
+  imobiliariaId      Int?
+  tipo               TipoTarefa
+  referenciaId       Int
+  status             StatusTarefa @default(PENDENTE)
+  tentativas         Int          @default(0)
+  maxTentativas      Int          @default(8)
+  proximaTentativaEm DateTime     @default(now())
+  bloqueadoAte       DateTime?
+  ultimoErro         String?      @db.Text
+  concluidoEm        DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  imobiliaria        Imobiliaria? @relation(fields: [imobiliariaId], references: [id])
+
+  @@index([status, proximaTentativaEm])
+  @@index([tipo, referenciaId, status])
+  @@map("tarefas_segundo_plano")
 }
